@@ -12,10 +12,10 @@ local OrionLib = {
 	Flags = {},
 	Themes = {
 		Default = {
-			Main = Color3.fromRGB(14, 14, 16),
-			Second = Color3.fromRGB(20, 20, 23),
-			Stroke = Color3.fromRGB(34, 34, 39),
-			Divider = Color3.fromRGB(40, 40, 46),
+			Main = Color3.fromRGB(10, 10, 12),
+			Second = Color3.fromRGB(16, 16, 19),
+			Stroke = Color3.fromRGB(30, 30, 35),
+			Divider = Color3.fromRGB(36, 36, 42),
 			Text = Color3.fromRGB(232, 232, 238),
 			TextDark = Color3.fromRGB(128, 128, 138),
 			Accent = Color3.fromRGB(40, 130, 255)
@@ -24,6 +24,8 @@ local OrionLib = {
 	SelectedTheme = "Default",
 	Folder = nil,
 	SaveCfg = false,
+	WindowTransparency = 0.08, -- window + notification background, 0 = solid
+	ElementTransparency = 0.15, -- element cards (buttons, toggles, sliders...), 0 = solid
 	LucideIcons = false, -- true: bare icon names resolve through Lucide first
 	LucideIconSize = 48 -- 48 or 256; picks which Lucide sprite sheet set is used
 }
@@ -288,6 +290,9 @@ local function AddThemeObject(Object, Type)
 	end    
 	table.insert(OrionLib.ThemeObjects[Type], Object)
 	Object[ReturnProperty(Object)] = OrionLib.Themes[OrionLib.SelectedTheme][Type]
+	if Type == "Second" and Object:IsA("Frame") and Object.BackgroundTransparency == 0 then
+		Object.BackgroundTransparency = OrionLib.ElementTransparency
+	end
 	return Object
 end    
 
@@ -496,7 +501,7 @@ function OrionLib:MakeNotification(NotificationConfig)
 			Parent = NotificationParent, 
 			Size = UDim2.new(1, 0, 0, 0),
 			Position = UDim2.new(1, -55, 0, 0),
-			BackgroundTransparency = 0,
+			BackgroundTransparency = OrionLib.WindowTransparency,
 			AutomaticSize = Enum.AutomaticSize.Y
 		}), {
 			MakeElement("Stroke", Color3.fromRGB(34, 34, 39), 1),
@@ -649,18 +654,10 @@ function OrionLib:MakeWindow(WindowConfig)
 		Size = UDim2.new(1, 0, 0, 50)
 	})
 
-	local WindowStuff = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 10), {
+	local WindowStuff = AddThemeObject(SetChildren(SetProps(MakeElement("TFrame"), {
 		Size = UDim2.new(0, 150, 1, -50),
 		Position = UDim2.new(0, 0, 0, 50)
 	}), {
-		AddThemeObject(SetProps(MakeElement("Frame"), {
-			Size = UDim2.new(1, 0, 0, 10),
-			Position = UDim2.new(0, 0, 0, 0)
-		}), "Second"), 
-		AddThemeObject(SetProps(MakeElement("Frame"), {
-			Size = UDim2.new(0, 10, 1, 0),
-			Position = UDim2.new(1, -10, 0, 0)
-		}), "Second"), 
 		AddThemeObject(SetProps(MakeElement("Frame"), {
 			Size = UDim2.new(0, 1, 1, 0),
 			Position = UDim2.new(1, -1, 0, 0)
@@ -724,6 +721,7 @@ function OrionLib:MakeWindow(WindowConfig)
 		Parent = Orion,
 		Position = UDim2.new(0.5, -307, 0.5, -172),
 		Size = UDim2.new(0, 615, 0, 344),
+		BackgroundTransparency = OrionLib.WindowTransparency,
 		ClipsDescendants = true
 	}), {
 		AddThemeObject(MakeElement("Stroke"), "Stroke"),
@@ -1124,68 +1122,87 @@ function OrionLib:MakeWindow(WindowConfig)
 				SliderConfig.Default = SliderConfig.Default or 50
 				SliderConfig.Callback = SliderConfig.Callback or function() end
 				SliderConfig.ValueName = SliderConfig.ValueName or ""
-				SliderConfig.Color = SliderConfig.Color or Color3.fromRGB(9, 149, 98)
 				SliderConfig.Flag = SliderConfig.Flag or nil
 				SliderConfig.Save = SliderConfig.Save or false
 
 				local Slider = {Value = SliderConfig.Default, Type = "Slider", Save = SliderConfig.Save}
 				local Dragging = false
+				local Hovering = false
 				local Range = SliderConfig.Max - SliderConfig.Min
 				local Decimals = DecimalsOf(SliderConfig.Increment)
-				local MoveTween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+				local MoveTween = TweenInfo.new(0.15, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
-				local Fill = SetProps(MakeElement("RoundFrame", SliderConfig.Color, 1, 0), {
+				-- No Color given: follow the theme accent so it matches tabs and sections.
+				local Fill = SetProps(MakeElement("RoundFrame", SliderConfig.Color or Color3.fromRGB(255, 255, 255), 1, 0), {
 					Size = UDim2.new(0, 0, 1, 0),
 					Name = "Fill"
 				})
+				if not SliderConfig.Color then
+					AddThemeObject(Fill, "Accent")
+				end
 
 				local Knob = SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 1, 0), {
-					Size = UDim2.new(0, 14, 0, 14),
+					Size = UDim2.new(0, 12, 0, 12),
 					AnchorPoint = Vector2.new(0.5, 0.5),
 					Position = UDim2.new(0, 0, 0.5, 0),
 					ZIndex = 2,
 					Name = "Knob"
 				}), {
-					MakeElement("Stroke", SliderConfig.Color, 2)
+					AddThemeObject(SetProps(MakeElement("Stroke"), {
+						Thickness = 2
+					}), "Main")
 				})
 
-				local Track = SetChildren(SetProps(MakeElement("RoundFrame", SliderConfig.Color, 1, 0), {
-					Size = UDim2.new(1, -24, 0, 6),
-					Position = UDim2.new(0, 12, 0, 36),
-					BackgroundTransparency = 0.8,
+				local Track = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 1, 0), {
+					Size = UDim2.new(1, -24, 0, 4),
+					Position = UDim2.new(0, 12, 0, 38),
 					Name = "Track"
 				}), {
 					Fill,
 					Knob
-				})
+				}), "Divider")
 
 				local Hitbox = SetProps(MakeElement("Button"), {
 					Size = UDim2.new(1, -12, 0, 22),
-					Position = UDim2.new(0, 6, 0, 28),
+					Position = UDim2.new(0, 6, 0, 29),
 					ZIndex = 3,
 					Name = "Hitbox"
 				})
 
-				local ValueLabel = AddThemeObject(SetProps(MakeElement("Label", "", 13), {
-					Size = UDim2.new(1, -24, 0, 14),
-					Position = UDim2.new(0, 12, 0, 10),
+				local ValueText = AddThemeObject(SetProps(MakeElement("Label", "", 12), {
+					Size = UDim2.new(0, 0, 1, 0),
+					AutomaticSize = Enum.AutomaticSize.X,
 					Font = Enum.Font.GothamSemibold,
-					TextXAlignment = Enum.TextXAlignment.Right,
+					TextXAlignment = Enum.TextXAlignment.Center,
+					Name = "Text"
+				}), "Text")
+
+				local ValueBadge = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
+					Size = UDim2.new(0, 0, 0, 20),
+					AutomaticSize = Enum.AutomaticSize.X,
+					AnchorPoint = Vector2.new(1, 0),
+					Position = UDim2.new(1, -12, 0, 7),
 					Name = "Value"
-				}), "TextDark")
+				}), {
+					Create("UIPadding", {
+						PaddingLeft = UDim.new(0, 7),
+						PaddingRight = UDim.new(0, 7)
+					}),
+					ValueText
+				}), "Main")
 
 				local SliderFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
-					Size = UDim2.new(1, 0, 0, 54),
+					Size = UDim2.new(1, 0, 0, 52),
 					Parent = ItemParent
 				}), {
 					AddThemeObject(SetProps(MakeElement("Label", SliderConfig.Name, 15), {
-						Size = UDim2.new(1, -100, 0, 14),
+						Size = UDim2.new(1, -110, 0, 14),
 						Position = UDim2.new(0, 12, 0, 10),
 						Font = Enum.Font.GothamBold,
 						TextTruncate = Enum.TextTruncate.AtEnd,
 						Name = "Content"
 					}), "Text"),
-					ValueLabel,
+					ValueBadge,
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
 					Track,
 					Hitbox
@@ -1213,47 +1230,78 @@ function OrionLib:MakeWindow(WindowConfig)
 					return math.clamp(Snapped, SliderConfig.Min, SliderConfig.Max)
 				end
 
-				function Slider:Set(Value)
+				local function UpdateKnobSize()
+					local KnobSize = (Dragging or Hovering) and 16 or 12
+					TweenService:Create(Knob, MoveTween, {Size = UDim2.new(0, KnobSize, 0, KnobSize)}):Play()
+				end
+
+				-- Instant while dragging so the knob sits under the cursor; tweened otherwise.
+				local function Apply(Value, Instant)
 					Value = tonumber(Value) or Slider.Value
-					Slider.Value = Snap(Value)
+					local NewValue = Snap(Value)
+					local Changed = NewValue ~= Slider.Value
+					Slider.Value = NewValue
 					local Scale = Range > 0 and (Slider.Value - SliderConfig.Min) / Range or 0
-					TweenService:Create(Fill, MoveTween, {Size = UDim2.new(Scale, 0, 1, 0)}):Play()
-					TweenService:Create(Knob, MoveTween, {Position = UDim2.new(Scale, 0, 0.5, 0)}):Play()
-					ValueLabel.Text = FormatValue(Slider.Value)
+					if Instant then
+						Fill.Size = UDim2.new(Scale, 0, 1, 0)
+						Knob.Position = UDim2.new(Scale, 0, 0.5, 0)
+					else
+						TweenService:Create(Fill, MoveTween, {Size = UDim2.new(Scale, 0, 1, 0)}):Play()
+						TweenService:Create(Knob, MoveTween, {Position = UDim2.new(Scale, 0, 0.5, 0)}):Play()
+					end
+					ValueText.Text = FormatValue(Slider.Value)
+					return Changed
+				end
+
+				function Slider:Set(Value)
+					Apply(Value, false)
 					SliderConfig.Callback(Slider.Value)
 				end
 
-				local function SetFromScreenX(X)
+				local function SetFromScreenX(X, Instant)
 					local Width = Track.AbsoluteSize.X
 					if Width <= 0 then
 						return
 					end
 					local Scale = math.clamp((X - Track.AbsolutePosition.X) / Width, 0, 1)
-					Slider:Set(SliderConfig.Min + Range * Scale)
+					-- Only fire the callback when the snapped value actually changes.
+					if Apply(SliderConfig.Min + Range * Scale, Instant) then
+						SliderConfig.Callback(Slider.Value)
+					end
 				end
 
 				local function IsPress(Input)
 					return Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch
 				end
 
+				AddConnection(Hitbox.MouseEnter, function()
+					Hovering = true
+					UpdateKnobSize()
+				end)
+
+				AddConnection(Hitbox.MouseLeave, function()
+					Hovering = false
+					UpdateKnobSize()
+				end)
+
 				AddConnection(Hitbox.InputBegan, function(Input)
 					if IsPress(Input) then
 						Dragging = true
-						TweenService:Create(Knob, MoveTween, {Size = UDim2.new(0, 16, 0, 16)}):Play()
-						SetFromScreenX(Input.Position.X)
+						UpdateKnobSize()
+						SetFromScreenX(Input.Position.X, false)
 					end
 				end)
 
 				AddConnection(UserInputService.InputChanged, function(Input)
 					if Dragging and (Input.UserInputType == Enum.UserInputType.MouseMovement or Input.UserInputType == Enum.UserInputType.Touch) then
-						SetFromScreenX(Input.Position.X)
+						SetFromScreenX(Input.Position.X, true)
 					end
 				end)
 
 				AddConnection(UserInputService.InputEnded, function(Input)
 					if Dragging and IsPress(Input) then
 						Dragging = false
-						TweenService:Create(Knob, MoveTween, {Size = UDim2.new(0, 14, 0, 14)}):Play()
+						UpdateKnobSize()
 						SaveCfg(game.GameId)
 					end
 				end)
