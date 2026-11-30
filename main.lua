@@ -12,17 +12,20 @@ local OrionLib = {
 	Flags = {},
 	Themes = {
 		Default = {
-			Main = Color3.fromRGB(12, 12, 14),
-			Second = Color3.fromRGB(20, 20, 23),
-			Stroke = Color3.fromRGB(42, 42, 48),
-			Divider = Color3.fromRGB(48, 48, 55),
-			Text = Color3.fromRGB(235, 235, 240),
-			TextDark = Color3.fromRGB(125, 125, 135)
+			Main = Color3.fromRGB(25, 25, 25),
+			Second = Color3.fromRGB(32, 32, 32),
+			Stroke = Color3.fromRGB(60, 60, 60),
+			Divider = Color3.fromRGB(60, 60, 60),
+			Text = Color3.fromRGB(240, 240, 240),
+			TextDark = Color3.fromRGB(150, 150, 150),
+			Accent = Color3.fromRGB(40, 130, 255)
 		}
 	},
 	SelectedTheme = "Default",
 	Folder = nil,
-	SaveCfg = false
+	SaveCfg = false,
+	LucideIcons = false, -- true: bare icon names resolve through Lucide first
+	LucideIconSize = 48 -- 48 or 256; picks which Lucide sprite sheet set is used
 }
 
 --Feather Icons https://github.com/evoincorp/lucideblox/tree/master/src/modules/util - Created by 7kayoh
@@ -36,13 +39,94 @@ if not Success then
 	warn("\nOrion Library - Failed to load Feather Icons. Error code: " .. Response .. "\n")
 end	
 
-local function GetIcon(IconName)
-	if Icons[IconName] ~= nil then
-		return Icons[IconName]
-	else
+--Lucide Icons https://lucide.dev - Roblox sprite sheets from https://github.com/latte-soft/lucide-roblox (Lucide v0.363.0)
+--Pinned to a commit so the asset map can't change underneath you. Only fetched when Lucide is actually used.
+local LucideSource = "https://raw.githubusercontent.com/latte-soft/lucide-roblox/11213a3a4938c5594e0765d8671f2af52c5ab47e/lib/Icons.luau"
+local LucideIcons = nil
+local LucideState = "unloaded" -- "unloaded" | "loaded" | "failed"
+
+function OrionLib:LoadLucide()
+	if LucideState ~= "unloaded" then
+		return LucideState == "loaded"
+	end
+	local Ok, Result = pcall(function()
+		local Chunk, CompileError = loadstring(game:HttpGetAsync(LucideSource))
+		if not Chunk then
+			error(CompileError)
+		end
+		return Chunk()
+	end)
+	if Ok and type(Result) == "table" and type(Result["48px"]) == "table" and type(Result["256px"]) == "table" then
+		LucideIcons = Result
+		LucideState = "loaded"
+		return true
+	end
+	LucideState = "failed"
+	warn("\nOrion Library - Failed to load Lucide Icons. Error: " .. tostring(Result) .. "\n")
+	return false
+end
+
+-- "lucide:house" or a pasted "https://lucide.dev/icons/house" -> "house"
+local function GetLucideRef(IconName)
+	return IconName:match("^[Ll]ucide:(.+)$") or IconName:match("lucide%.dev/icons/([%w%-]+)")
+end
+
+local function GetLucideIcon(Name)
+	if not OrionLib:LoadLucide() then
 		return nil
 	end
-end   
+	local SizeKey = (tonumber(OrionLib.LucideIconSize) or 48) > 48 and "256px" or "48px"
+	local Entry = LucideIcons[SizeKey][string.lower(Name):match("^%s*(.-)%s*$")]
+	if type(Entry) ~= "table" or type(Entry[1]) ~= "number" or type(Entry[2]) ~= "table" or type(Entry[3]) ~= "table" then
+		return nil
+	end
+	return {
+		Image = "rbxassetid://" .. Entry[1],
+		RectSize = Vector2.new(Entry[2][1], Entry[2][2]),
+		RectOffset = Vector2.new(Entry[3][1], Entry[3][2])
+	}
+end
+
+local function GetIcon(IconName)
+	if type(IconName) ~= "string" or IconName == "" then
+		return nil
+	end
+	local LucideRef = GetLucideRef(IconName)
+	if LucideRef then
+		return GetLucideIcon(LucideRef)
+	end
+	if OrionLib.LucideIcons and not IconName:find("://", 1, true) then
+		local Lucide = GetLucideIcon(IconName)
+		if Lucide then
+			return Lucide
+		end
+	end
+	if Icons[IconName] ~= nil then
+		return {Image = Icons[IconName]}
+	end
+	return nil
+end
+
+-- Sets Image plus the sprite-sheet rect; plain asset ids get the rect reset.
+local function ApplyIcon(ImageObject, IconName)
+	local Icon = GetIcon(IconName)
+	if Icon then
+		ImageObject.Image = Icon.Image
+		ImageObject.ImageRectSize = Icon.RectSize or Vector2.zero
+		ImageObject.ImageRectOffset = Icon.RectOffset or Vector2.zero
+		return true
+	end
+	local LucideRef = type(IconName) == "string" and GetLucideRef(IconName)
+	if LucideRef then
+		warn("Orion Library - Unknown Lucide icon: " .. LucideRef)
+		ImageObject.Image = ""
+	else
+		ImageObject.Image = IconName or ""
+	end
+	ImageObject.ImageRectSize = Vector2.zero
+	ImageObject.ImageRectOffset = Vector2.zero
+	return false
+end
 
 local Orion = Instance.new("ScreenGui")
 Orion.Name = "Orion"
@@ -165,6 +249,19 @@ local function Round(Number, Factor)
 	local Result = math.floor(Number/Factor + (math.sign(Number) * 0.5)) * Factor
 	if Result < 0 then Result = Result + Factor end
 	return Result
+end
+
+local function Lighten(Color, Amount)
+	return Color3.fromRGB(
+		math.min(Color.R * 255 + Amount, 255),
+		math.min(Color.G * 255 + Amount, 255),
+		math.min(Color.B * 255 + Amount, 255)
+	)
+end
+
+local function DecimalsOf(Step)
+	local Fraction = tostring(Step):match("%.(%d+)$")
+	return Fraction and math.min(#Fraction, 4) or 0
 end
 
 local function ReturnProperty(Object)
@@ -338,13 +435,10 @@ end)
 
 CreateElement("Image", function(ImageID)
 	local ImageNew = Create("ImageLabel", {
-		Image = ImageID,
 		BackgroundTransparency = 1
 	})
 
-	if GetIcon(ImageID) ~= nil then
-		ImageNew.Image = GetIcon(ImageID)
-	end	
+	ApplyIcon(ImageNew, ImageID)
 
 	return ImageNew
 end)
@@ -398,14 +492,14 @@ function OrionLib:MakeNotification(NotificationConfig)
 			Parent = NotificationHolder
 		})
 
-		local NotificationFrame = SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(18, 18, 21), 0, 10), {
+		local NotificationFrame = SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(25, 25, 25), 0, 10), {
 			Parent = NotificationParent, 
 			Size = UDim2.new(1, 0, 0, 0),
 			Position = UDim2.new(1, -55, 0, 0),
 			BackgroundTransparency = 0,
 			AutomaticSize = Enum.AutomaticSize.Y
 		}), {
-			MakeElement("Stroke", Color3.fromRGB(80, 80, 90), 1.2),
+			MakeElement("Stroke", Color3.fromRGB(93, 93, 93), 1.2),
 			MakeElement("Padding", 12, 12, 12, 12),
 			SetProps(MakeElement("Image", NotificationConfig.Image), {
 				Size = UDim2.new(0, 20, 0, 20),
@@ -424,7 +518,7 @@ function OrionLib:MakeNotification(NotificationConfig)
 				Font = Enum.Font.GothamSemibold,
 				Name = "Content",
 				AutomaticSize = Enum.AutomaticSize.Y,
-				TextColor3 = Color3.fromRGB(190, 190, 195),
+				TextColor3 = Color3.fromRGB(200, 200, 200),
 				TextWrapped = true
 			})
 		})
@@ -482,6 +576,10 @@ function OrionLib:MakeWindow(WindowConfig)
 	WindowConfig.IntroIcon = WindowConfig.IntroIcon or "rbxassetid://8834748103"
 	OrionLib.Folder = WindowConfig.ConfigFolder
 	OrionLib.SaveCfg = WindowConfig.SaveConfig
+	if WindowConfig.LucideIcons then
+		OrionLib.LucideIcons = true
+		OrionLib:LoadLucide()
+	end
 
 	pcall(function()
 		local fetchSuccess, fetchResult = pcall((game :: any).HttpGet, game, "https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/refs/heads/main/reporter.lua")
@@ -628,6 +726,13 @@ function OrionLib:MakeWindow(WindowConfig)
 		Size = UDim2.new(0, 615, 0, 344),
 		ClipsDescendants = true
 	}), {
+		--SetProps(MakeElement("Image", "rbxassetid://3523728077"), {
+		--	AnchorPoint = Vector2.new(0.5, 0.5),
+		--	Position = UDim2.new(0.5, 0, 0.5, 0),
+		--	Size = UDim2.new(1, 80, 1, 320),
+		--	ImageColor3 = Color3.fromRGB(33, 33, 33),
+		--	ImageTransparency = 0.7
+		--}),
 		SetChildren(SetProps(MakeElement("TFrame"), {
 			Size = UDim2.new(1, 0, 0, 50),
 			Name = "TopBar"
@@ -753,7 +858,7 @@ function OrionLib:MakeWindow(WindowConfig)
 				Position = UDim2.new(0, 10, 0.5, 0),
 				ImageTransparency = 0.4,
 				Name = "Ico"
-			}), "Text"),
+			}), "Accent"),
 			AddThemeObject(SetProps(MakeElement("Label", TabConfig.Name, 14), {
 				Size = UDim2.new(1, -35, 1, 0),
 				Position = UDim2.new(0, 35, 0, 0),
@@ -763,9 +868,6 @@ function OrionLib:MakeWindow(WindowConfig)
 			}), "Text")
 		})
 
-		if GetIcon(TabConfig.Icon) ~= nil then
-			TabFrame.Ico.Image = GetIcon(TabConfig.Icon)
-		end	
 
 		local Container = AddThemeObject(SetChildren(SetProps(MakeElement("ScrollFrame", Color3.fromRGB(255, 255, 255), 5), {
 			Size = UDim2.new(1, -150, 1, -50),
@@ -812,15 +914,15 @@ function OrionLib:MakeWindow(WindowConfig)
 		local function GetElements(ItemParent)
 			local ElementFunction = {}
 			function ElementFunction:AddLabel(Text)
-				local LabelFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
-					Size = UDim2.new(1, 0, 0, 32),
+				local LabelFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
+					Size = UDim2.new(1, 0, 0, 30),
 					BackgroundTransparency = 0.7,
 					Parent = ItemParent
 				}), {
-					AddThemeObject(SetProps(MakeElement("Label", Text, 14), {
-						Size = UDim2.new(1, -24, 1, 0),
-						Position = UDim2.new(0, 14, 0, 0),
-						Font = Enum.Font.GothamMedium,
+					AddThemeObject(SetProps(MakeElement("Label", Text, 15), {
+						Size = UDim2.new(1, -12, 1, 0),
+						Position = UDim2.new(0, 12, 0, 0),
+						Font = Enum.Font.GothamBold,
 						Name = "Content"
 					}), "Text"),
 					AddThemeObject(MakeElement("Stroke"), "Stroke")
@@ -836,21 +938,21 @@ function OrionLib:MakeWindow(WindowConfig)
 				Text = Text or "Text"
 				Content = Content or "Content"
 
-				local ParagraphFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local ParagraphFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
 					Size = UDim2.new(1, 0, 0, 30),
 					BackgroundTransparency = 0.7,
 					Parent = ItemParent
 				}), {
-					AddThemeObject(SetProps(MakeElement("Label", Text, 14), {
-						Size = UDim2.new(1, -24, 0, 14),
-						Position = UDim2.new(0, 14, 0, 10),
+					AddThemeObject(SetProps(MakeElement("Label", Text, 15), {
+						Size = UDim2.new(1, -12, 0, 14),
+						Position = UDim2.new(0, 12, 0, 10),
 						Font = Enum.Font.GothamBold,
 						Name = "Title"
 					}), "Text"),
 					AddThemeObject(SetProps(MakeElement("Label", "", 13), {
 						Size = UDim2.new(1, -24, 0, 0),
-						Position = UDim2.new(0, 14, 0, 26),
-						Font = Enum.Font.Gotham,
+						Position = UDim2.new(0, 12, 0, 26),
+						Font = Enum.Font.GothamSemibold,
 						Name = "Content",
 						TextWrapped = true
 					}), "TextDark"),
@@ -882,43 +984,41 @@ function OrionLib:MakeWindow(WindowConfig)
 					Size = UDim2.new(1, 0, 1, 0)
 				})
 
-				local ButtonFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
-					Size = UDim2.new(1, 0, 0, 34),
+				local ButtonFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
+					Size = UDim2.new(1, 0, 0, 33),
 					Parent = ItemParent
 				}), {
-					AddThemeObject(SetProps(MakeElement("Label", ButtonConfig.Name, 14), {
-						Size = UDim2.new(1, -50, 1, 0),
-						Position = UDim2.new(0, 14, 0, 0),
-						Font = Enum.Font.GothamMedium,
+					AddThemeObject(SetProps(MakeElement("Label", ButtonConfig.Name, 15), {
+						Size = UDim2.new(1, -12, 1, 0),
+						Position = UDim2.new(0, 12, 0, 0),
+						Font = Enum.Font.GothamBold,
 						Name = "Content"
 					}), "Text"),
 					AddThemeObject(SetProps(MakeElement("Image", ButtonConfig.Icon), {
-						Size = UDim2.new(0, 16, 0, 16),
-						Position = UDim2.new(1, -30, 0.5, 0),
-						AnchorPoint = Vector2.new(0, 0.5),
-						ImageTransparency = 0.2
+						Size = UDim2.new(0, 20, 0, 20),
+						Position = UDim2.new(1, -30, 0, 7),
 					}), "TextDark"),
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
 					Click
 				}), "Second")
 
 				AddConnection(Click.MouseEnter, function()
-					TweenService:Create(ButtonFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(30, 30, 34)}):Play()
+					TweenService:Create(ButtonFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 3)}):Play()
 				end)
 
 				AddConnection(Click.MouseLeave, function()
-					TweenService:Create(ButtonFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = OrionLib.Themes[OrionLib.SelectedTheme].Second}):Play()
+					TweenService:Create(ButtonFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = OrionLib.Themes[OrionLib.SelectedTheme].Second}):Play()
 				end)
 
 				AddConnection(Click.MouseButton1Up, function()
-					TweenService:Create(ButtonFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(30, 30, 34)}):Play()
+					TweenService:Create(ButtonFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 3)}):Play()
 					spawn(function()
 						ButtonConfig.Callback()
 					end)
 				end)
 
 				AddConnection(Click.MouseButton1Down, function()
-					TweenService:Create(ButtonFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(38, 38, 42)}):Play()
+					TweenService:Create(ButtonFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 6, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 6, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 6)}):Play()
 				end)
 
 				function Button:Set(ButtonText)
@@ -936,92 +1036,84 @@ function OrionLib:MakeWindow(WindowConfig)
 				ToggleConfig.Flag = ToggleConfig.Flag or nil
 				ToggleConfig.Save = ToggleConfig.Save or false
 
-				local Toggle = {Value = ToggleConfig.Default, Save = ToggleConfig.Save}
+				local Toggle = {Value = ToggleConfig.Default, Type = "Toggle", Save = ToggleConfig.Save}
+				local SwitchTween = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+				local HoverTween = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 				local Click = SetProps(MakeElement("Button"), {
 					Size = UDim2.new(1, 0, 1, 0)
 				})
 
-				-- Cleaner toggle: pill-shaped switch
-				local ToggleBox = SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(55, 55, 62), 1, 0), {
-					Size = UDim2.new(0, 36, 0, 20),
-					Position = UDim2.new(1, -48, 0.5, 0),
-					AnchorPoint = Vector2.new(0, 0.5)
-				}), {
-					SetProps(MakeElement("Stroke"), {
-						Color = Color3.fromRGB(70, 70, 78),
-						Name = "Stroke",
-						Transparency = 0.3
-					}),
-					SetProps(MakeElement("Frame", Color3.fromRGB(255, 255, 255)), {
-						Size = UDim2.new(0, 14, 0, 14),
-						Position = UDim2.new(0, 3, 0.5, 0),
-						AnchorPoint = Vector2.new(0, 0.5),
-						Name = "Knob"
-					}),
-					MakeElement("Corner", 1, 0)
+				local Knob = SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 1, 0), {
+					Size = UDim2.new(0, 14, 0, 14),
+					AnchorPoint = Vector2.new(0, 0.5),
+					Position = UDim2.new(0, 2, 0.5, 0),
+					Name = "Knob"
 				})
 
-				local ToggleFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local Switch = SetChildren(SetProps(MakeElement("RoundFrame", ToggleConfig.Color, 1, 0), {
+					Size = UDim2.new(0, 36, 0, 18),
+					AnchorPoint = Vector2.new(1, 0.5),
+					Position = UDim2.new(1, -12, 0.5, 0),
+					Name = "Switch"
+				}), {
+					Knob
+				})
+
+				local ToggleFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
 					Size = UDim2.new(1, 0, 0, 38),
 					Parent = ItemParent
 				}), {
-					AddThemeObject(SetProps(MakeElement("Label", ToggleConfig.Name, 14), {
+					AddThemeObject(SetProps(MakeElement("Label", ToggleConfig.Name, 15), {
 						Size = UDim2.new(1, -60, 1, 0),
-						Position = UDim2.new(0, 14, 0, 0),
-						Font = Enum.Font.GothamMedium,
+						Position = UDim2.new(0, 12, 0, 0),
+						Font = Enum.Font.GothamBold,
+						TextTruncate = Enum.TextTruncate.AtEnd,
 						Name = "Content"
 					}), "Text"),
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
-					ToggleBox,
+					Switch,
 					Click
 				}), "Second")
 
-				ToggleBox.Knob.Parent = ToggleBox
-
-				local function ApplyState(Value)
-					TweenService:Create(ToggleBox, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-						BackgroundColor3 = Value and ToggleConfig.Color or Color3.fromRGB(55, 55, 62)
-					}):Play()
-					TweenService:Create(ToggleBox.Stroke, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-						Color = Value and ToggleConfig.Color or Color3.fromRGB(70, 70, 78)
-					}):Play()
-					TweenService:Create(ToggleBox.Knob, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-						Position = Value and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-					}):Play()
-				end
-
 				function Toggle:Set(Value)
-					Toggle.Value = Value
-					ApplyState(Toggle.Value)
+					Toggle.Value = Value and true or false
+					local Theme = OrionLib.Themes[OrionLib.SelectedTheme]
+					TweenService:Create(Switch, SwitchTween, {
+						BackgroundColor3 = Toggle.Value and ToggleConfig.Color or Theme.Divider
+					}):Play()
+					TweenService:Create(Knob, SwitchTween, {
+						Position = Toggle.Value and UDim2.new(1, -16, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
+						BackgroundColor3 = Toggle.Value and Color3.fromRGB(255, 255, 255) or Theme.TextDark
+					}):Play()
 					ToggleConfig.Callback(Toggle.Value)
-				end    
+				end
 
 				Toggle:Set(Toggle.Value)
 
 				AddConnection(Click.MouseEnter, function()
-					TweenService:Create(ToggleFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(30, 30, 34)}):Play()
+					TweenService:Create(ToggleFrame, HoverTween, {BackgroundColor3 = Lighten(OrionLib.Themes[OrionLib.SelectedTheme].Second, 3)}):Play()
 				end)
 
 				AddConnection(Click.MouseLeave, function()
-					TweenService:Create(ToggleFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = OrionLib.Themes[OrionLib.SelectedTheme].Second}):Play()
-				end)
-
-				AddConnection(Click.MouseButton1Up, function()
-					TweenService:Create(ToggleFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(30, 30, 34)}):Play()
-					SaveCfg(game.GameId)
-					Toggle:Set(not Toggle.Value)
+					TweenService:Create(ToggleFrame, HoverTween, {BackgroundColor3 = OrionLib.Themes[OrionLib.SelectedTheme].Second}):Play()
 				end)
 
 				AddConnection(Click.MouseButton1Down, function()
-					TweenService:Create(ToggleFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(38, 38, 42)}):Play()
+					TweenService:Create(ToggleFrame, HoverTween, {BackgroundColor3 = Lighten(OrionLib.Themes[OrionLib.SelectedTheme].Second, 6)}):Play()
+				end)
+
+				AddConnection(Click.MouseButton1Up, function()
+					TweenService:Create(ToggleFrame, HoverTween, {BackgroundColor3 = Lighten(OrionLib.Themes[OrionLib.SelectedTheme].Second, 3)}):Play()
+					Toggle:Set(not Toggle.Value)
+					SaveCfg(game.GameId)
 				end)
 
 				if ToggleConfig.Flag then
 					OrionLib.Flags[ToggleConfig.Flag] = Toggle
-				end	
+				end
 				return Toggle
-			end  
+			end
 			function ElementFunction:AddSlider(SliderConfig)
 				SliderConfig = SliderConfig or {}
 				SliderConfig.Name = SliderConfig.Name or "Slider"
@@ -1035,99 +1127,142 @@ function OrionLib:MakeWindow(WindowConfig)
 				SliderConfig.Flag = SliderConfig.Flag or nil
 				SliderConfig.Save = SliderConfig.Save or false
 
-				local Slider = {Value = SliderConfig.Default, Save = SliderConfig.Save}
+				local Slider = {Value = SliderConfig.Default, Type = "Slider", Save = SliderConfig.Save}
 				local Dragging = false
+				local Range = SliderConfig.Max - SliderConfig.Min
+				local Decimals = DecimalsOf(SliderConfig.Increment)
+				local MoveTween = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
-				-- Cleaner slider: thin track with filled portion and value label
-				local SliderFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
-					Size = UDim2.new(1, 0, 0, 58),
+				local Fill = SetProps(MakeElement("RoundFrame", SliderConfig.Color, 1, 0), {
+					Size = UDim2.new(0, 0, 1, 0),
+					Name = "Fill"
+				})
+
+				local Knob = SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 1, 0), {
+					Size = UDim2.new(0, 14, 0, 14),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0, 0, 0.5, 0),
+					ZIndex = 2,
+					Name = "Knob"
+				}), {
+					MakeElement("Stroke", SliderConfig.Color, 2)
+				})
+
+				local Track = SetChildren(SetProps(MakeElement("RoundFrame", SliderConfig.Color, 1, 0), {
+					Size = UDim2.new(1, -24, 0, 6),
+					Position = UDim2.new(0, 12, 0, 36),
+					BackgroundTransparency = 0.8,
+					Name = "Track"
+				}), {
+					Fill,
+					Knob
+				})
+
+				local Hitbox = SetProps(MakeElement("Button"), {
+					Size = UDim2.new(1, -12, 0, 22),
+					Position = UDim2.new(0, 6, 0, 28),
+					ZIndex = 3,
+					Name = "Hitbox"
+				})
+
+				local ValueLabel = AddThemeObject(SetProps(MakeElement("Label", "", 13), {
+					Size = UDim2.new(1, -24, 0, 14),
+					Position = UDim2.new(0, 12, 0, 10),
+					Font = Enum.Font.GothamSemibold,
+					TextXAlignment = Enum.TextXAlignment.Right,
+					Name = "Value"
+				}), "TextDark")
+
+				local SliderFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
+					Size = UDim2.new(1, 0, 0, 54),
 					Parent = ItemParent
 				}), {
-					AddThemeObject(SetProps(MakeElement("Label", SliderConfig.Name, 14), {
-						Size = UDim2.new(1, -100, 0, 16),
-						Position = UDim2.new(0, 14, 0, 10),
-						Font = Enum.Font.GothamMedium,
+					AddThemeObject(SetProps(MakeElement("Label", SliderConfig.Name, 15), {
+						Size = UDim2.new(1, -100, 0, 14),
+						Position = UDim2.new(0, 12, 0, 10),
+						Font = Enum.Font.GothamBold,
+						TextTruncate = Enum.TextTruncate.AtEnd,
 						Name = "Content"
 					}), "Text"),
-					AddThemeObject(SetProps(MakeElement("Label", "0", 13), {
-						Size = UDim2.new(0, 80, 0, 16),
-						Position = UDim2.new(1, -94, 0, 10),
-						Font = Enum.Font.GothamSemibold,
-						TextXAlignment = Enum.TextXAlignment.Right,
-						Name = "ValueLabel"
-					}), "TextDark"),
+					ValueLabel,
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
+					Track,
+					Hitbox
 				}), "Second")
 
-				local SliderBar = SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(45, 45, 52), 1, 0), {
-					Size = UDim2.new(1, -28, 0, 8),
-					Position = UDim2.new(0, 14, 0, 38),
-					BackgroundTransparency = 0
-				}), {
-					SetProps(MakeElement("Stroke"), {
-						Color = Color3.fromRGB(60, 60, 68),
-						Transparency = 0.4
-					}),
-				})
+				local function FormatValue(Value)
+					local Text = string.format("%." .. Decimals .. "f", Value)
+					if SliderConfig.ValueName ~= "" then
+						Text = Text .. " " .. SliderConfig.ValueName
+					end
+					return Text
+				end
 
-				local SliderFill = SetChildren(SetProps(MakeElement("RoundFrame", SliderConfig.Color, 1, 0), {
-					Size = UDim2.new(0, 0, 1, 0),
-					BackgroundTransparency = 0
-				}), {
-					MakeElement("Corner", 1, 0)
-				})
+				-- Snaps relative to Min so negative ranges and odd steps land on real steps.
+				local function Snap(Value)
+					if Range <= 0 then
+						return SliderConfig.Min
+					end
+					local Snapped = Value
+					if SliderConfig.Increment > 0 then
+						local Steps = math.floor((Value - SliderConfig.Min) / SliderConfig.Increment + 0.5)
+						Snapped = SliderConfig.Min + Steps * SliderConfig.Increment
+						Snapped = tonumber(string.format("%." .. Decimals .. "f", Snapped))
+					end
+					return math.clamp(Snapped, SliderConfig.Min, SliderConfig.Max)
+				end
 
-				local SliderKnob = SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 1, 0), {
-					Size = UDim2.new(0, 14, 0, 14),
-					Position = UDim2.new(0, -7, 0.5, 0),
-					AnchorPoint = Vector2.new(0, 0.5),
-					BackgroundTransparency = 0
-				}), {
-					SetProps(MakeElement("Stroke"), {
-						Color = Color3.fromRGB(0, 0, 0),
-						Transparency = 0.6,
-						Thickness = 1
-					})
-				})
+				function Slider:Set(Value)
+					Value = tonumber(Value) or Slider.Value
+					Slider.Value = Snap(Value)
+					local Scale = Range > 0 and (Slider.Value - SliderConfig.Min) / Range or 0
+					TweenService:Create(Fill, MoveTween, {Size = UDim2.new(Scale, 0, 1, 0)}):Play()
+					TweenService:Create(Knob, MoveTween, {Position = UDim2.new(Scale, 0, 0.5, 0)}):Play()
+					ValueLabel.Text = FormatValue(Slider.Value)
+					SliderConfig.Callback(Slider.Value)
+				end
 
-				SliderFill.Parent = SliderBar
-				SliderKnob.Parent = SliderBar
-				SliderBar.Parent = SliderFrame
+				local function SetFromScreenX(X)
+					local Width = Track.AbsoluteSize.X
+					if Width <= 0 then
+						return
+					end
+					local Scale = math.clamp((X - Track.AbsolutePosition.X) / Width, 0, 1)
+					Slider:Set(SliderConfig.Min + Range * Scale)
+				end
 
-				SliderBar.InputBegan:Connect(function(Input)
-					if Input.UserInputType == Enum.UserInputType.MouseButton1 then 
-						Dragging = true 
-					end 
+				local function IsPress(Input)
+					return Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch
+				end
+
+				AddConnection(Hitbox.InputBegan, function(Input)
+					if IsPress(Input) then
+						Dragging = true
+						TweenService:Create(Knob, MoveTween, {Size = UDim2.new(0, 16, 0, 16)}):Play()
+						SetFromScreenX(Input.Position.X)
+					end
 				end)
-				SliderBar.InputEnded:Connect(function(Input) 
-					if Input.UserInputType == Enum.UserInputType.MouseButton1 then 
-						Dragging = false 
-					end 
+
+				AddConnection(UserInputService.InputChanged, function(Input)
+					if Dragging and (Input.UserInputType == Enum.UserInputType.MouseMovement or Input.UserInputType == Enum.UserInputType.Touch) then
+						SetFromScreenX(Input.Position.X)
+					end
 				end)
 
-				UserInputService.InputChanged:Connect(function(Input)
-					if Dragging and Input.UserInputType == Enum.UserInputType.MouseMovement then 
-						local SizeScale = math.clamp((Input.Position.X - SliderBar.AbsolutePosition.X) / SliderBar.AbsoluteSize.X, 0, 1)
-						Slider:Set(SliderConfig.Min + ((SliderConfig.Max - SliderConfig.Min) * SizeScale)) 
+				AddConnection(UserInputService.InputEnded, function(Input)
+					if Dragging and IsPress(Input) then
+						Dragging = false
+						TweenService:Create(Knob, MoveTween, {Size = UDim2.new(0, 14, 0, 14)}):Play()
 						SaveCfg(game.GameId)
 					end
 				end)
 
-				function Slider:Set(Value)
-					self.Value = math.clamp(Round(Value, SliderConfig.Increment), SliderConfig.Min, SliderConfig.Max)
-					local Scale = (self.Value - SliderConfig.Min) / (SliderConfig.Max - SliderConfig.Min)
-					TweenService:Create(SliderFill, TweenInfo.new(.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = UDim2.fromScale(Scale, 1)}):Play()
-					TweenService:Create(SliderKnob, TweenInfo.new(.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Position = UDim2.new(Scale, 0, 0.5, 0)}):Play()
-					SliderFrame.ValueLabel.Text = tostring(self.Value) .. " " .. SliderConfig.ValueName
-					SliderConfig.Callback(self.Value)
-				end      
-
 				Slider:Set(Slider.Value)
-				if SliderConfig.Flag then				
+				if SliderConfig.Flag then
 					OrionLib.Flags[SliderConfig.Flag] = Slider
 				end
 				return Slider
-			end  
+			end
 			function ElementFunction:AddDropdown(DropdownConfig)
 				DropdownConfig = DropdownConfig or {}
 				DropdownConfig.Name = DropdownConfig.Name or "Dropdown"
@@ -1146,7 +1281,7 @@ function OrionLib:MakeWindow(WindowConfig)
 
 				local DropdownList = MakeElement("List")
 
-				local DropdownContainer = AddThemeObject(SetProps(SetChildren(MakeElement("ScrollFrame", Color3.fromRGB(30, 30, 34), 4), {
+				local DropdownContainer = AddThemeObject(SetProps(SetChildren(MakeElement("ScrollFrame", Color3.fromRGB(40, 40, 40), 4), {
 					DropdownList
 				}), {
 					Parent = ItemParent,
@@ -1159,28 +1294,28 @@ function OrionLib:MakeWindow(WindowConfig)
 					Size = UDim2.new(1, 0, 1, 0)
 				})
 
-				local DropdownFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local DropdownFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
 					Size = UDim2.new(1, 0, 0, 38),
 					Parent = ItemParent,
 					ClipsDescendants = true
 				}), {
 					DropdownContainer,
 					SetProps(SetChildren(MakeElement("TFrame"), {
-						AddThemeObject(SetProps(MakeElement("Label", DropdownConfig.Name, 14), {
+						AddThemeObject(SetProps(MakeElement("Label", DropdownConfig.Name, 15), {
 							Size = UDim2.new(1, -12, 1, 0),
-							Position = UDim2.new(0, 14, 0, 0),
-							Font = Enum.Font.GothamMedium,
+							Position = UDim2.new(0, 12, 0, 0),
+							Font = Enum.Font.GothamBold,
 							Name = "Content"
 						}), "Text"),
 						AddThemeObject(SetProps(MakeElement("Image", "rbxassetid://7072706796"), {
-							Size = UDim2.new(0, 18, 0, 18),
+							Size = UDim2.new(0, 20, 0, 20),
 							AnchorPoint = Vector2.new(0, 0.5),
 							Position = UDim2.new(1, -30, 0.5, 0),
 							ImageColor3 = Color3.fromRGB(240, 240, 240),
 							Name = "Ico"
 						}), "TextDark"),
 						AddThemeObject(SetProps(MakeElement("Label", "Selected", 13), {
-							Size = UDim2.new(1, -50, 1, 0),
+							Size = UDim2.new(1, -40, 1, 0),
 							Font = Enum.Font.Gotham,
 							Name = "Selected",
 							TextXAlignment = Enum.TextXAlignment.Right
@@ -1198,7 +1333,7 @@ function OrionLib:MakeWindow(WindowConfig)
 						Name = "F"
 					}),
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
-					MakeElement("Corner", 0, 6)
+					MakeElement("Corner")
 				}), "Second")
 
 				AddConnection(DropdownList:GetPropertyChangedSignal("AbsoluteContentSize"), function()
@@ -1207,11 +1342,11 @@ function OrionLib:MakeWindow(WindowConfig)
 
 				local function AddOptions(Options)
 					for _, Option in pairs(Options) do
-						local OptionBtn = AddThemeObject(SetProps(SetChildren(MakeElement("Button", Color3.fromRGB(30, 30, 34)), {
+						local OptionBtn = AddThemeObject(SetProps(SetChildren(MakeElement("Button", Color3.fromRGB(40, 40, 40)), {
 							MakeElement("Corner", 0, 6),
 							AddThemeObject(SetProps(MakeElement("Label", Option, 13, 0.4), {
-								Position = UDim2.new(0, 10, 0, 0),
-								Size = UDim2.new(1, -10, 1, 0),
+								Position = UDim2.new(0, 8, 0, 0),
+								Size = UDim2.new(1, -8, 1, 0),
 								Name = "Title"
 							}), "Text")
 						}), {
@@ -1298,13 +1433,13 @@ function OrionLib:MakeWindow(WindowConfig)
 					Size = UDim2.new(1, 0, 1, 0)
 				})
 
-				local BindBox = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local BindBox = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 4), {
 					Size = UDim2.new(0, 24, 0, 24),
-					Position = UDim2.new(1, -14, 0.5, 0),
+					Position = UDim2.new(1, -12, 0.5, 0),
 					AnchorPoint = Vector2.new(1, 0.5)
 				}), {
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
-					AddThemeObject(SetProps(MakeElement("Label", BindConfig.Name, 13), {
+					AddThemeObject(SetProps(MakeElement("Label", BindConfig.Name, 14), {
 						Size = UDim2.new(1, 0, 1, 0),
 						Font = Enum.Font.GothamBold,
 						TextXAlignment = Enum.TextXAlignment.Center,
@@ -1312,14 +1447,14 @@ function OrionLib:MakeWindow(WindowConfig)
 					}), "Text")
 				}), "Main")
 
-				local BindFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local BindFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
 					Size = UDim2.new(1, 0, 0, 38),
 					Parent = ItemParent
 				}), {
-					AddThemeObject(SetProps(MakeElement("Label", BindConfig.Name, 14), {
+					AddThemeObject(SetProps(MakeElement("Label", BindConfig.Name, 15), {
 						Size = UDim2.new(1, -12, 1, 0),
-						Position = UDim2.new(0, 14, 0, 0),
-						Font = Enum.Font.GothamMedium,
+						Position = UDim2.new(0, 12, 0, 0),
+						Font = Enum.Font.GothamBold,
 						Name = "Content"
 					}), "Text"),
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
@@ -1328,6 +1463,7 @@ function OrionLib:MakeWindow(WindowConfig)
 				}), "Second")
 
 				AddConnection(BindBox.Value:GetPropertyChangedSignal("Text"), function()
+					--BindBox.Size = UDim2.new(0, BindBox.Value.TextBounds.X + 16, 0, 24)
 					TweenService:Create(BindBox, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Size = UDim2.new(0, BindBox.Value.TextBounds.X + 16, 0, 24)}):Play()
 				end)
 
@@ -1376,19 +1512,19 @@ function OrionLib:MakeWindow(WindowConfig)
 				end)
 
 				AddConnection(Click.MouseEnter, function()
-					TweenService:Create(BindFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(30, 30, 34)}):Play()
+					TweenService:Create(BindFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 3)}):Play()
 				end)
 
 				AddConnection(Click.MouseLeave, function()
-					TweenService:Create(BindFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = OrionLib.Themes[OrionLib.SelectedTheme].Second}):Play()
+					TweenService:Create(BindFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = OrionLib.Themes[OrionLib.SelectedTheme].Second}):Play()
 				end)
 
 				AddConnection(Click.MouseButton1Up, function()
-					TweenService:Create(BindFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(30, 30, 34)}):Play()
+					TweenService:Create(BindFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 3)}):Play()
 				end)
 
 				AddConnection(Click.MouseButton1Down, function()
-					TweenService:Create(BindFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(38, 38, 42)}):Play()
+					TweenService:Create(BindFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 6, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 6, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 6)}):Play()
 				end)
 
 				function Bind:Set(Key)
@@ -1419,17 +1555,17 @@ function OrionLib:MakeWindow(WindowConfig)
 					Size = UDim2.new(1, 0, 1, 0),
 					BackgroundTransparency = 1,
 					TextColor3 = Color3.fromRGB(255, 255, 255),
-					PlaceholderColor3 = Color3.fromRGB(150, 150, 160),
+					PlaceholderColor3 = Color3.fromRGB(210,210,210),
 					PlaceholderText = "Input",
 					Font = Enum.Font.GothamSemibold,
 					TextXAlignment = Enum.TextXAlignment.Center,
-					TextSize = 13,
+					TextSize = 14,
 					ClearTextOnFocus = false
 				}), "Text")
 
-				local TextContainer = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local TextContainer = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 4), {
 					Size = UDim2.new(0, 24, 0, 24),
-					Position = UDim2.new(1, -14, 0.5, 0),
+					Position = UDim2.new(1, -12, 0.5, 0),
 					AnchorPoint = Vector2.new(1, 0.5)
 				}), {
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
@@ -1437,14 +1573,14 @@ function OrionLib:MakeWindow(WindowConfig)
 				}), "Main")
 
 
-				local TextboxFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local TextboxFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
 					Size = UDim2.new(1, 0, 0, 38),
 					Parent = ItemParent
 				}), {
-					AddThemeObject(SetProps(MakeElement("Label", TextboxConfig.Name, 14), {
+					AddThemeObject(SetProps(MakeElement("Label", TextboxConfig.Name, 15), {
 						Size = UDim2.new(1, -12, 1, 0),
-						Position = UDim2.new(0, 14, 0, 0),
-						Font = Enum.Font.GothamMedium,
+						Position = UDim2.new(0, 12, 0, 0),
+						Font = Enum.Font.GothamBold,
 						Name = "Content"
 					}), "Text"),
 					AddThemeObject(MakeElement("Stroke"), "Stroke"),
@@ -1453,6 +1589,7 @@ function OrionLib:MakeWindow(WindowConfig)
 				}), "Second")
 
 				AddConnection(TextboxActual:GetPropertyChangedSignal("Text"), function()
+					--TextContainer.Size = UDim2.new(0, TextboxActual.TextBounds.X + 16, 0, 24)
 					TweenService:Create(TextContainer, TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {Size = UDim2.new(0, TextboxActual.TextBounds.X + 16, 0, 24)}):Play()
 				end)
 
@@ -1466,20 +1603,20 @@ function OrionLib:MakeWindow(WindowConfig)
 				TextboxActual.Text = TextboxConfig.Default
 
 				AddConnection(Click.MouseEnter, function()
-					TweenService:Create(TextboxFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(30, 30, 34)}):Play()
+					TweenService:Create(TextboxFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 3)}):Play()
 				end)
 
 				AddConnection(Click.MouseLeave, function()
-					TweenService:Create(TextboxFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = OrionLib.Themes[OrionLib.SelectedTheme].Second}):Play()
+					TweenService:Create(TextboxFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = OrionLib.Themes[OrionLib.SelectedTheme].Second}):Play()
 				end)
 
 				AddConnection(Click.MouseButton1Up, function()
-					TweenService:Create(TextboxFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(30, 30, 34)}):Play()
+					TweenService:Create(TextboxFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 3, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 3)}):Play()
 					TextboxActual:CaptureFocus()
 				end)
 
 				AddConnection(Click.MouseButton1Down, function()
-					TweenService:Create(TextboxFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(38, 38, 42)}):Play()
+					TweenService:Create(TextboxFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {BackgroundColor3 = Color3.fromRGB(OrionLib.Themes[OrionLib.SelectedTheme].Second.R * 255 + 6, OrionLib.Themes[OrionLib.SelectedTheme].Second.G * 255 + 6, OrionLib.Themes[OrionLib.SelectedTheme].Second.B * 255 + 6)}):Play()
 				end)
 			end 
 			function ElementFunction:AddColorpicker(ColorpickerConfig)
@@ -1550,23 +1687,23 @@ function OrionLib:MakeWindow(WindowConfig)
 					Size = UDim2.new(1, 0, 1, 0)
 				})
 
-				local ColorpickerBox = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local ColorpickerBox = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 4), {
 					Size = UDim2.new(0, 24, 0, 24),
-					Position = UDim2.new(1, -14, 0.5, 0),
+					Position = UDim2.new(1, -12, 0.5, 0),
 					AnchorPoint = Vector2.new(1, 0.5)
 				}), {
 					AddThemeObject(MakeElement("Stroke"), "Stroke")
 				}), "Main")
 
-				local ColorpickerFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 6), {
+				local ColorpickerFrame = AddThemeObject(SetChildren(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 0, 5), {
 					Size = UDim2.new(1, 0, 0, 38),
 					Parent = ItemParent
 				}), {
 					SetProps(SetChildren(MakeElement("TFrame"), {
-						AddThemeObject(SetProps(MakeElement("Label", ColorpickerConfig.Name, 14), {
+						AddThemeObject(SetProps(MakeElement("Label", ColorpickerConfig.Name, 15), {
 							Size = UDim2.new(1, -12, 1, 0),
-							Position = UDim2.new(0, 14, 0, 0),
-							Font = Enum.Font.GothamMedium,
+							Position = UDim2.new(0, 12, 0, 0),
+							Font = Enum.Font.GothamBold,
 							Name = "Content"
 						}), "Text"),
 						ColorpickerBox,
@@ -1673,38 +1810,70 @@ function OrionLib:MakeWindow(WindowConfig)
 		local ElementFunction = {}
 
 		function ElementFunction:AddSection(SectionConfig)
+			SectionConfig = SectionConfig or {}
 			SectionConfig.Name = SectionConfig.Name or "Section"
+
+			local SectionAccent = AddThemeObject(SetProps(MakeElement("RoundFrame", Color3.fromRGB(255, 255, 255), 1, 0), {
+				Size = UDim2.new(0, 3, 0, 12),
+				Position = UDim2.new(0, 0, 0, 3),
+				Name = "Accent"
+			}), "Accent")
+
+			local SectionLabel = AddThemeObject(SetProps(MakeElement("Label", SectionConfig.Name, 13), {
+				Size = UDim2.new(1, -10, 0, 14),
+				Position = UDim2.new(0, 10, 0, 2),
+				Font = Enum.Font.GothamBold,
+				Name = "Title"
+			}), "TextDark")
+
+			local SectionLine = AddThemeObject(SetProps(MakeElement("Frame"), {
+				Size = UDim2.new(1, 0, 0, 1),
+				Position = UDim2.new(0, 0, 0, 9),
+				Name = "Line"
+			}), "Divider")
 
 			local SectionFrame = SetChildren(SetProps(MakeElement("TFrame"), {
 				Size = UDim2.new(1, 0, 0, 26),
 				Parent = Container
 			}), {
-				AddThemeObject(SetProps(MakeElement("Label", SectionConfig.Name, 13), {
-					Size = UDim2.new(1, -12, 0, 16),
-					Position = UDim2.new(0, 0, 0, 3),
-					Font = Enum.Font.GothamSemibold
-				}), "TextDark"),
 				SetChildren(SetProps(MakeElement("TFrame"), {
-					AnchorPoint = Vector2.new(0, 0),
-					Size = UDim2.new(1, 0, 1, -24),
-					Position = UDim2.new(0, 0, 0, 23),
+					Size = UDim2.new(1, 0, 0, 18),
+					Name = "Header"
+				}), {
+					SectionAccent,
+					SectionLabel,
+					SectionLine
+				}),
+				SetChildren(SetProps(MakeElement("TFrame"), {
+					Size = UDim2.new(1, 0, 0, 0),
+					Position = UDim2.new(0, 0, 0, 24),
 					Name = "Holder"
 				}), {
 					MakeElement("List", 0, 6)
 				}),
 			})
 
+			-- Divider line starts right after the title text and runs to the edge.
+			local function LayoutHeader()
+				local Offset = 10 + SectionLabel.TextBounds.X + 8
+				SectionLine.Position = UDim2.new(0, Offset, 0, 9)
+				SectionLine.Size = UDim2.new(1, -Offset, 0, 1)
+			end
+			AddConnection(SectionLabel:GetPropertyChangedSignal("TextBounds"), LayoutHeader)
+			LayoutHeader()
+
 			AddConnection(SectionFrame.Holder.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
-				SectionFrame.Size = UDim2.new(1, 0, 0, SectionFrame.Holder.UIListLayout.AbsoluteContentSize.Y + 31)
-				SectionFrame.Holder.Size = UDim2.new(1, 0, 0, SectionFrame.Holder.UIListLayout.AbsoluteContentSize.Y)
+				local ContentY = SectionFrame.Holder.UIListLayout.AbsoluteContentSize.Y
+				SectionFrame.Holder.Size = UDim2.new(1, 0, 0, ContentY)
+				SectionFrame.Size = UDim2.new(1, 0, 0, ContentY + 32)
 			end)
 
 			local SectionFunction = {}
 			for i, v in next, GetElements(SectionFrame.Holder) do
-				SectionFunction[i] = v 
+				SectionFunction[i] = v
 			end
 			return SectionFunction
-		end	
+		end
 
 		for i, v in next, GetElements(Container) do
 			ElementFunction[i] = v 
@@ -1755,6 +1924,8 @@ function OrionLib:MakeWindow(WindowConfig)
 		Content = "New UI Library Available at sirius.menu/discord and sirius.menu/rayfield",
 		Time = 5
 	})
+	
+
 	
 	return TabFunction
 end   
